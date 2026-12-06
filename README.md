@@ -1,60 +1,66 @@
 # Obsidian Research
 
-**Obsidian Research** is an Android-first AI research and productivity assistant by **LX Obsidian Labs**.
+**A focused AI workspace for research, technical writing and documentation.**  
+**Powered by LX Obsidian Labs.**
 
-It combines a familiar conversational interface with web research, source-backed answers, document analysis, and professional document workflows.
+Obsidian Research is an Android-first AI assistant with a native Kotlin/Jetpack Compose client and a Cloudflare Worker gateway to NVIDIA NIM.
 
-> Powered by LX Obsidian Labs
+## Implemented foundation
 
-## Product principles
+- Native Android chat interface using Jetpack Compose and Material 3.
+- Streaming responses using Server-Sent Events (SSE).
+- New-chat action and request cancellation.
+- Runtime configuration for Worker URL, app bearer token and model ID.
+- Cloudflare Worker API with authentication, input validation and NVIDIA NIM proxying.
+- GitHub Actions workflow that builds a debug APK artifact.
 
-- Conversation-first: the chat is the primary workspace, not a dashboard of feature cards.
-- Research you can verify: distinguish model knowledge from retrieved evidence and show clickable sources.
-- Private by design: privileged provider credentials stay on the server; user data handling is explicit.
-- Android-first: native Kotlin and Jetpack Compose, with responsive layouts for phones and tablets.
-- Provider-independent: the backend abstracts inference providers so the app is not coupled to one vendor.
+## Architecture
 
-## Planned capabilities
-
-- Streaming AI chat, conversation history, search, model selection and response actions.
-- Web research with source links, citations and structured research reports.
-- Document upload, extraction, analysis and summarisation.
-- Technical research and code assistance.
-- Saved research and document drafting.
-- Export to PDF, DOCX and TXT.
-
-## Technology direction
-
-| Layer | Initial choice |
-|---|---|
-| Android | Kotlin, Jetpack Compose, Material 3 |
-| App architecture | ViewModels, repositories, coroutines and Flow |
-| Local persistence | Room; DataStore for preferences |
-| Backend | Cloudflare Workers |
-| Initial inference integration | NVIDIA NIM, subject to permitted-use and production licensing |
-| Secrets | Cloudflare Worker Secrets; GitHub Actions Secrets for CI only |
+```
+Android app (Kotlin + Jetpack Compose)
+  | HTTPS + app bearer token
+  v
+Cloudflare Worker: obsidian-research-api
+  | NVIDIA_API_KEY (Cloudflare Worker Secret)
+  v
+NVIDIA NIM Chat Completions API
+```
 
 ## Repository layout
 
-```text
-android/                 Native Android application
-backend/cloudflare-worker/ Server-side API and provider integrations
-docs/                    Product, architecture, security and release documentation
-.github/workflows/        CI workflows
+```
+app/                         Android application
+backend/worker/              Cloudflare Worker source and Wrangler config
+docs/                        Product, architecture, security and deployment specs
+.github/workflows/           Android APK CI
 ```
 
-## Development status
+## Build the Android app
 
-This repository is in the foundation and implementation stage. See [docs/](docs/) for the current engineering specifications.
+Open this repository in Android Studio, sync Gradle and run the `app` configuration. GitHub Actions also builds `app-debug.apk` on pushes to `main`. Download it from the workflow run's **Artifacts** section.
 
-## Security notice
+## Backend setup
 
-Never commit API keys, tokens, signing keys, private certificates, user data, or production credentials. NVIDIA privileged credentials must remain in Cloudflare Worker Secrets and must never be packaged in the Android application.
+The Worker has been deployed to:
 
-## Licensing and service constraints
+`https://obsidian-research-api.feedpatelmusic.workers.dev`
 
-NVIDIA developer access is suitable for eligible prototyping and development use. Before serving production end users, confirm the applicable NVIDIA commercial entitlement or replace the inference provider through the backend abstraction. Do not assume free developer access grants production rights.
+Before chat requests can succeed, add these two values under Cloudflare Dashboard → Workers & Pages → `obsidian-research-api` → Settings → Variables and Secrets:
+
+- `NVIDIA_API_KEY` — add as a Secret. Re-enter the NVIDIA key used by your existing NVIDIA-enabled Worker; Cloudflare secrets are write-only and cannot be copied back out.
+- `APP_API_TOKEN` — add as a Secret. Generate a separate random token locally, for example with `openssl rand -hex 32`.
+
+The Android app's Settings screen needs the Worker URL and the exact same `APP_API_TOKEN` value. The default model is `meta/llama-3.1-8b-instruct`; select a model enabled for your NVIDIA account.
+
+See [Cloudflare deployment instructions](docs/CLOUDFLARE_DEPLOYMENT.md).
+
+## Security and release constraints
+
+- Never commit provider keys, app tokens, signing keys or personal data.
+- NVIDIA credentials are only read from Cloudflare Worker Secrets; they are not included in Android code or the APK.
+- The shared bearer-token approach is for controlled testing only. Before Play Store release, add per-user authentication, rate limits, quotas, abuse monitoring and a privacy/data-retention policy.
+- Confirm NVIDIA model access and commercial-use entitlement before serving production users. Developer/prototyping access does not automatically grant commercial production rights.
 
 ## Ownership
 
-Obsidian Research is a product of LX Obsidian Labs.
+Obsidian Research is a product of LX Obsidian Labs. All rights reserved.

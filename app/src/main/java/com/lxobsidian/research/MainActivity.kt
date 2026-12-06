@@ -64,6 +64,8 @@ private fun ObsidianResearchApp() {
     var draft by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var activeCall by remember { mutableStateOf<okhttp3.Call?>(null) }
+    var userStopped by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val scope = rememberCoroutineScope()
@@ -84,6 +86,9 @@ private fun ObsidianResearchApp() {
                         }
                     },
                     actions = {
+                        IconButton(onClick = { messages.clear(); draft = ""; error = null }) {
+                            Icon(Icons.Default.Add, contentDescription = "New chat", tint = Muted)
+                        }
                         IconButton(onClick = { showSettings = true }) {
                             Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Muted)
                         }
@@ -112,26 +117,42 @@ private fun ObsidianResearchApp() {
                         )
                         IconButton(
                             onClick = {
-                                if (busy) return@IconButton
+                                if (busy) {
+                                    userStopped = true
+                                    activeCall?.cancel()
+                                    busy = false
+                                    return@IconButton
+                                }
                                 val prompt = draft.trim()
                                 if (prompt.isEmpty()) return@IconButton
                                 draft = ""
                                 messages.add(ChatMessage("user", prompt))
                                 messages.add(ChatMessage("assistant", ""))
                                 error = null
+                                userStopped = false
                                 busy = true
                                 scope.launch {
                                     try {
-                                        streamReply(endpoint, token, model, messages.dropLast(1), onDelta = { part ->
-                                            val last = messages.lastIndex
-                                            if (last >= 0 && messages[last].role == "assistant") {
-                                                messages[last] = messages[last].copy(text = messages[last].text + part)
+                                        streamReply(
+                                            endpoint, token, model, messages.dropLast(1),
+                                            onCallCreated = { call -> withContext(Dispatchers.Main) { activeCall = call } },
+                                            onDelta = { part ->
+                                                withContext(Dispatchers.Main) {
+                                                    val last = messages.lastIndex
+                                                    if (last >= 0 && messages[last].role == "assistant") {
+                                                        messages[last] = messages[last].copy(text = messages[last].text + part)
+                                                    }
+                                                }
                                             }
-                                        })
+                                        )
                                     } catch (t: Throwable) {
-                                        error = t.message ?: "The request failed. Check your connection and settings."
+                                        if (!userStopped) error = t.message ?: "The request failed. Check your connection and settings."
                                     } finally {
                                         busy = false
+                                        activeCall = null
+                                        if (userStopped && messages.lastOrNull()?.let { it.role == "assistant" && it.text.isBlank() } == true) {
+                                            messages[messages.lastIndex] = messages.last().copy(text = "Response stopped.")
+                                        }
                                     }
                                 }
                             }
@@ -221,7 +242,8 @@ private suspend fun streamReply(
     token: String,
     model: String,
     history: List<ChatMessage>,
-    onDelta: (String) -> Unit
+    onCallCreated: suspend (okhttp3.Call) -> Unit,
+    onDelta: suspend (String) -> Unit
 ) = withContext(Dispatchers.IO) {
     require(endpoint.startsWith("https://")) { "Set a valid HTTPS Worker URL in Settings." }
     require(token.isNotBlank()) { "Enter your app access token in Settings." }
@@ -237,7 +259,9 @@ private suspend fun streamReply(
         .header("Authorization", "Bearer $token")
         .header("Accept", "text/event-stream")
         .post(body).build()
-    client.newCall(request).execute().use { response ->
+    val call = client.newCall(request)
+    onCallCreated(call)
+    call.execute().use { response ->
         if (!response.isSuccessful) {
             val detail = response.body?.string().orEmpty().take(500)
             error("Server returned HTTP ${response.code}: ${detail.ifBlank { response.message }}")

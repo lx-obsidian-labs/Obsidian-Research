@@ -8,9 +8,47 @@ export interface Env {
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const MAX_REQUEST_BODY_BYTES = 100_000;
 
 function json(data: unknown, status = 200, headers: HeadersInit = {}) {
   return new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...headers } });
+}
+
+async function readJsonBody(request: Request): Promise<{ value: unknown } | { error: "too_large" | "invalid" }> {
+  if (!request.body) return { error: "invalid" };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      size += value.byteLength;
+      if (size > MAX_REQUEST_BODY_BYTES) {
+        try { await reader.cancel(); } catch { /* The size limit still applies if cancellation fails. */ }
+        return { error: "too_large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { error: "invalid" };
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  try {
+    return { value: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
+  } catch {
+    return { error: "invalid" };
+  }
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -76,11 +114,16 @@ export default {
     }
 
     const length = Number(request.headers.get("Content-Length") || "0");
-    if (length > 100_000) return json({ error: { message: "Request body is too large", type: "invalid_request_error" } }, 413, cors);
+    if (length > MAX_REQUEST_BODY_BYTES) return json({ error: { message: "Request body is too large", type: "invalid_request_error" } }, 413, cors);
 
-    let input: Record<string, unknown>;
-    try { input = await request.json() as Record<string, unknown>; }
-    catch { return json({ error: { message: "Expected a valid JSON request body", type: "invalid_request_error" } }, 400, cors); }
+    const parsedBody = await readJsonBody(request);
+    if (parsedBody.error === "too_large") {
+      return json({ error: { message: "Request body is too large", type: "invalid_request_error" } }, 413, cors);
+    }
+    if (parsedBody.error === "invalid" || !parsedBody.value || typeof parsedBody.value !== "object" || Array.isArray(parsedBody.value)) {
+      return json({ error: { message: "Expected a valid JSON object request body", type: "invalid_request_error" } }, 400, cors);
+    }
+    const input = parsedBody.value as Record<string, unknown>;
 
     if (!validMessages(input.messages)) {
       return json({ error: { message: "messages must contain 1–30 valid role/content entries (maximum 16,000 characters each)", type: "invalid_request_error" } }, 400, cors);

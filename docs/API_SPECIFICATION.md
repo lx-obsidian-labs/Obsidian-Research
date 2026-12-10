@@ -55,6 +55,7 @@ Request:
 - `options`: bounded generation options supported by the backend
 
 The server validates roles, content length, message count, model availability and quotas.
+The Worker rejects request bodies larger than 100,000 bytes, including requests without a `Content-Length` header.
 
 ### SSE events
 

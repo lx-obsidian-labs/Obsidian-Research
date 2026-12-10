@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Send
@@ -21,7 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +76,41 @@ private fun ObsidianResearchApp() {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
+    fun submitDraft() {
+        val prompt = draft.trim()
+        if (prompt.isEmpty() || busy) return
+        draft = ""
+        messages.add(ChatMessage("user", prompt))
+        messages.add(ChatMessage("assistant", ""))
+        error = null
+        userStopped = false
+        busy = true
+        scope.launch {
+            try {
+                streamReply(
+                    endpoint, token, model, messages.dropLast(1),
+                    onCallCreated = { call -> withContext(Dispatchers.Main) { activeCall = call } },
+                    onDelta = { part ->
+                        withContext(Dispatchers.Main) {
+                            val last = messages.lastIndex
+                            if (last >= 0 && messages[last].role == "assistant") {
+                                messages[last] = messages[last].copy(text = messages[last].text + part)
+                            }
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                if (!userStopped) error = t.message ?: "The request failed. Check your connection and settings."
+            } finally {
+                busy = false
+                activeCall = null
+                if (userStopped && messages.lastOrNull()?.let { it.role == "assistant" && it.text.isBlank() } == true) {
+                    messages[messages.lastIndex] = messages.last().copy(text = "Response stopped.")
+                }
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(
         background = Obsidian, surface = SurfaceDark, primary = Accent,
         onBackground = Color.White, onSurface = Color.White, secondary = Muted
@@ -105,9 +145,12 @@ private fun ObsidianResearchApp() {
                         BasicTextField(
                             value = draft,
                             onValueChange = { draft = it },
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 12.dp),
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 12.dp)
+                                .semantics { contentDescription = "Research question" },
                             textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitDraft() }),
                             decorationBox = { inner ->
                                 Box {
                                     if (draft.isEmpty()) Text("Ask a research question...", color = Muted, fontSize = 15.sp)
@@ -123,38 +166,7 @@ private fun ObsidianResearchApp() {
                                     busy = false
                                     return@IconButton
                                 }
-                                val prompt = draft.trim()
-                                if (prompt.isEmpty()) return@IconButton
-                                draft = ""
-                                messages.add(ChatMessage("user", prompt))
-                                messages.add(ChatMessage("assistant", ""))
-                                error = null
-                                userStopped = false
-                                busy = true
-                                scope.launch {
-                                    try {
-                                        streamReply(
-                                            endpoint, token, model, messages.dropLast(1),
-                                            onCallCreated = { call -> withContext(Dispatchers.Main) { activeCall = call } },
-                                            onDelta = { part ->
-                                                withContext(Dispatchers.Main) {
-                                                    val last = messages.lastIndex
-                                                    if (last >= 0 && messages[last].role == "assistant") {
-                                                        messages[last] = messages[last].copy(text = messages[last].text + part)
-                                                    }
-                                                }
-                                            }
-                                        )
-                                    } catch (t: Throwable) {
-                                        if (!userStopped) error = t.message ?: "The request failed. Check your connection and settings."
-                                    } finally {
-                                        busy = false
-                                        activeCall = null
-                                        if (userStopped && messages.lastOrNull()?.let { it.role == "assistant" && it.text.isBlank() } == true) {
-                                            messages[messages.lastIndex] = messages.last().copy(text = "Response stopped.")
-                                        }
-                                    }
-                                }
+                                submitDraft()
                             }
                         ) {
                             Icon(if (busy) Icons.Default.Stop else Icons.Default.Send,
